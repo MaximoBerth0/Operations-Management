@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.infra.config import settings
+from app.infra.database import registry as _registry  # noqa: F401
 
 # engine with connection pooling
 engine: AsyncEngine = create_async_engine(

@@ -10,10 +10,7 @@ async def seed_roles() -> None:
         perm_repo = PermissionRepository(session)
 
         for role_name, permission_codes in SYSTEM_ROLES.items():
-            role = await role_repo.get_or_create(
-                name=role_name,
-                is_system=True,
-            )
+            role = await role_repo.get_or_create(name=role_name)
 
             for code in permission_codes:
                 perm = await perm_repo.get_by_code(code)

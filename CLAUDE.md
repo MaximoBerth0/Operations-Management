@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Management is a back-office inventory and orders API (FastAPI, async). Products sit in stock rows per location, orders reserve that stock on confirm and consume it on complete, and a low-stock email goes out when available stock drops to the reorder point. Access is role-based (`admin`, `employee`, `client`), and an LLM assistant answers employee questions over read-only inventory tools.
 
-Deeper docs live under `docs/` (start at `docs/system_map.md`, then `docs/architecture.md` and `docs/modules/`); the assistant's design is `app/assistant/design.md`. Do not edit anything under `docs/` or `README.md` unless explicitly asked.
+Deeper docs live under `docs/` (start at `docs/system_map.md`, then `docs/architecture.md` and `docs/modules/`); the assistant's design is `app/assistant/design.md`. Do not edit anything under `docs/` or `README.md` unless explicitly asked; `/docs` is that request for `docs/`.
 
 ## Tech stack
 
@@ -33,9 +33,13 @@ make worker
 
 # lint
 poetry run ruff check .
-poetry run ruff format .
+poetry run ruff format <file>           # about half the files predate the formatter, never run it on the whole repo
 
-# tests (test Postgres on 5433, Redis on 6379 for the rate limit tests)
+# module boundaries and cold boot (both also run as Stop hooks)
+python3 scripts/check_architecture.py
+python3 .claude/hooks/stop_gate.py boot < /dev/null
+
+# tests (test Postgres on 5433, Redis on 6379 for the rate limit tests, which run flushdb on it)
 docker compose -f docker/docker-compose-test.yml up -d
 poetry run pytest tests/inventory -v
 poetry run pytest -k test_confirm      # one test by name
@@ -59,15 +63,17 @@ HTTP
  ↓  PostgreSQL
 ```
 
-Cross-module calls: `orders` → `InventoryService` (reserve/release/fulfill) and `CatalogService` (product lookup), `assistant` → the three inventory services and `RBACService`, `inventory` → worker `defer_low_stock_alert` (injected as a notifier). `assistant` depends on `inventory` and `rbac`, never the other way around. Known repository reach-ins: `auth` → `UserRepository`, `worker` → `StockRepository`/`UserRepository`.
+Cross-module calls: `orders` → `InventoryService` (reserve/release/fulfill) and `CatalogService` (product lookup), `assistant` → the three inventory services and `RBACService`, `inventory` → worker `defer_low_stock_alert` (injected as a notifier). `assistant` depends on `inventory` and `rbac`, never the other way around. Known repository reach-ins: `auth` → `UserRepository`, `worker` → `StockRepository`/`UserRepository`, and `bootstraps` → the `rbac` repositories. `scripts/check_architecture.py` enforces these boundaries (rules R1–R10 in its docstring); its exception lists are existing debt, don't add to them to silence a violation.
 
-`app/infra/` holds config, Secrets Manager source, database session, security (passwords, JWT), Redis, rate limiting, mailer (SES) and the LLM client (`infra/llm/client.py` is the only place that imports the Anthropic SDK). `app/common/` holds `AppError`, the exception handlers and the permission/role constants. `app/observability/` holds logging, request ids, Sentry and health checks. `app/bootstraps/` seeds permissions and roles.
+`app/infra/` holds config, Secrets Manager source, database session, security (passwords, JWT), Redis, rate limiting, mailer (SES) and the LLM client (`infra/llm/client.py` is the only place that imports the Anthropic SDK). `app/common/` holds `AppError`, the exception handlers and the permission/role constants. `app/observability/` holds logging, request ids, Sentry and health checks. `app/bootstraps/` seeds permissions and roles. None of the shared packages import a feature module, except `infra/database/registry.py` (registers the models) and two imports of `auth.exceptions` in `infra`.
+
+A new model module goes in `infra/database/registry.py`, or Alembic and the relationships won't see it. `base.py` only defines `Base` and must never import models: that cycle once broke `import app.main` while the tests passed, because `conftest.py` imports the models first. After touching imports, run the boot check above.
 
 Things every request passes through:
-- **Transaction**: `get_session` (`app/infra/database/session.py`) commits on success and rolls back on exception. Note that, unlike the docs suggest, many repositories and some services also call `commit()` themselves (`orders.service`, `InventoryService`, the product, category and location repos, `users.repository`, `auth` repos); follow the pattern of the file you are in. `InventoryService` commits each stock operation once, so a quantity is never saved without its movement; its reservation methods never commit, `orders` does.
+- **Transaction**: `get_session` (`app/infra/database/session.py`) commits on success and rolls back on exception. Note that, unlike the docs suggest, many repositories and some services also call `commit()` themselves (`orders.service`, `orders.repository`, `InventoryService`, `assistant.service`, the product, category and location repos, `users.repository`, `auth` repos); follow the pattern of the file you are in, but a new repository only calls `flush()`. `InventoryService` commits each stock operation once, so a quantity is never saved without its movement; its reservation methods never commit, `orders` does.
 - **Authn**: `get_current_user` in `app/auth/dependencies.py` decodes the access token.
 - **Authz**: `require_permission("<resource>:<action>")` from `app/rbac/dependencies.py` runs before the handler and returns 403.
-- **Location**: stock and assistant routes need the `X-Location-Id` header (`get_current_location` in `app/inventory/dependencies.py`).
+- **Location**: stock routes, order confirm and the assistant need the `X-Location-Id` header (`get_current_location` in `app/inventory/dependencies.py`).
 - **Errors**: domain errors extend `AppError` and render as `{error_code, detail}` via `app/common/handlers.py`.
 - **Rate limiting**: Redis token bucket (Lua), tight on login/register/password reset and the assistant, tunable with `RATE_LIMIT_OVERRIDES`.
 
@@ -75,7 +81,7 @@ Background work runs in a separate Procrastinate process (`app/worker/`): transa
 
 ### Rules the code never bends
 
-- Order status only moves `CREATED → CONFIRMED → COMPLETED`, or `CONFIRMED → CANCELLED`; items can only be added/removed while `CREATED`.
+- Order status only moves `CREATED → CONFIRMED → COMPLETED`, or `CONFIRMED → CANCELLED` (`OrderService` refuses to cancel a `CREATED` order, even though `Order.cancel()` allows it); items can only be added/removed while `CREATED`.
 - Confirm reserves stock per item (`reserved_quantity` goes up), cancel releases it, complete fulfills it. Stock and reservation rows are read `FOR UPDATE`, so the last unit is never sold twice; those reads use `populate_existing`, or a row already in the session would keep its stale values.
 - Available stock is `quantity - reserved_quantity`. Stock out and adjust never take reserved units. `low_stock_alerted_at` is set when it drops to `reorder_point` and cleared when it recovers, so an alert fires once per drop; `flush_low_stock_alerts()` is only called after the commit.
 - The assistant is read-only. The LLM never computes numbers: restock math lives in `app/inventory/replenishment.py`, tools only call services, and every tool rechecks its permission inside `run_tool`.
@@ -86,9 +92,16 @@ Background work runs in a separate Procrastinate process (`app/worker/`): transa
 
 Integration tests over the real HTTP surface (`httpx.ASGITransport`) against a real, disposable PostgreSQL container on port 5433 (override with `TEST_DATABASE_URL`, never point it at a real db: tables are dropped). `tests/conftest.py` sets the env vars before importing the app and clears the settings cache. Each test gets a fresh schema from `Base.metadata`, rolled back and dropped afterwards; the engine uses `NullPool` to avoid cross-loop asyncpg connections. Rate limit tests use the `redis_enabled` fixture against Redis on 6379 (`TEST_REDIS_URL`). The LLM is faked in the assistant tests.
 
-Fixtures in `tests/conftest.py`: `db_session`, `client`, `seeded`, `admin_user`/`employee_user`/`client_user`/`plain_user`, `auth_headers` (optionally with `X-Location-Id`), and builders (`make_category`, `make_product`, `make_location`, `make_stock`, `make_order`, `make_order_item`) that go through the real endpoints.
+Fixtures in `tests/conftest.py`: `db_session`, `client`, `seeded`, `admin_user`/`employee_user`/`client_user`/`plain_user`/`disabled_user`, `low_stock_alerts` (stock ids the API asked to alert on), `redis_enabled`, `auth_headers` (optionally with `X-Location-Id`), and builders (`make_category`, `make_product`, `make_location`, `make_stock`, `make_order`, `make_order_item`) that go through the real endpoints.
 
 Test modules: `tests/auth`, `tests/user`, `tests/rbac`, `tests/inventory`, `tests/order`, `tests/assistant`, `tests/rate_limit`, `tests/observability`. Each covers happy path, validation, permission and edge cases.
+
+## Claude Code setup
+
+Everything lives in `.claude/`:
+- **Stop hooks** (`hooks/stop_gate.py`): `ruff` reports only lint and formatting problems introduced in the worktree, `arch` runs `scripts/check_architecture.py`, `boot` imports each process entry point cold when `app/` changed. A finding blocks the stop once; none of them modify files.
+- **Agents**, both read-only: `code-architect` before a non-trivial change, `test-reviewer` after it.
+- **`/docs [module]`**: brings `docs/` back in line with the code. `.claude/skills/docs/routes.py` prints every route with its permission, location header and rate limit.
 
 ## Conventions
 
