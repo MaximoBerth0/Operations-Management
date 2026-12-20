@@ -51,6 +51,8 @@ def make_service(
         db=db or FakeDB(),  # type: ignore[arg-type]
         rbac_service=FakeRBAC(),  # type: ignore[arg-type]
         inventory_service=None,  # type: ignore[arg-type]
+        catalog_service=None,  # type: ignore[arg-type]
+        location_service=None,  # type: ignore[arg-type]
         max_iterations=5,
         deadline_seconds=deadline_seconds,
         max_cost_per_request=max_cost_per_request,

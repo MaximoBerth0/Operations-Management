@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.inventory.service import InventoryService
+from app.inventory.services import CatalogService, InventoryService
 from app.orders.exceptions import InvalidOrderStatus, OrderNotFound
 from app.orders.models.enums import OrderStatus
 from app.orders.models.order import Order
@@ -40,10 +40,12 @@ class OrderService:
         db: AsyncSession,
         order_repo: OrderRepository,
         inventory_service: InventoryService,
+        catalog_service: CatalogService,
     ):
         self.db = db
         self.order_repo = order_repo
         self.inventory_service = inventory_service
+        self.catalog_service = catalog_service
 
     async def create_order(self, user_id: uuid.UUID) -> Order:
 
@@ -80,7 +82,7 @@ class OrderService:
         self, order_id: uuid.UUID, product_id: uuid.UUID, quantity: int
     ) -> Order:
         # validate the product exists before touching the order
-        await self.inventory_service.get_product(product_id)
+        await self.catalog_service.get_product(product_id)
         order = await self.order_repo.append_item(order_id, product_id, quantity)
         if order is None:
             logger.warning("add_item_to_order: order not found", extra={"order_id": order_id})

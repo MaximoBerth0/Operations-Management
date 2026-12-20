@@ -49,7 +49,7 @@ Required settings with no default: `DATABASE_URL`, `SECRET_KEY`, `AWS_REGION`, `
 
 ## Architecture
 
-**Feature modules.** Each module under `app/` (`auth`, `users`, `rbac`, `inventory`, `orders`, `assistant`) owns `router → service → repository → model`, plus `schemas.py`, `dependencies.py` and `exceptions.py`. Single-model modules use `model.py`/`repository.py`; richer ones split into `models/` and `repositories/`.
+**Feature modules.** Each module under `app/` (`auth`, `users`, `rbac`, `inventory`, `orders`, `assistant`) owns `router → service → repository → model`, plus `schemas.py`, `dependencies.py` and `exceptions.py`. `inventory` has a `services/` package split by cohesion: `CatalogService` (products, categories), `LocationService`, and `InventoryService` (stock, movements, reservations). Single-model modules use `model.py`/`repository.py`; richer ones split into `models/` and `repositories/`.
 
 ```
 HTTP
@@ -59,12 +59,12 @@ HTTP
  ↓  PostgreSQL
 ```
 
-Cross-module calls: `orders` → `InventoryService` (reserve/release/fulfill), `assistant` → `InventoryService` and `RBACService`, `inventory` → worker `defer_low_stock_alert` (injected as a notifier). `assistant` depends on `inventory` and `rbac`, never the other way around. Known repository reach-ins: `auth` → `UserRepository`, `worker` → `StockRepository`/`UserRepository`.
+Cross-module calls: `orders` → `InventoryService` (reserve/release/fulfill) and `CatalogService` (product lookup), `assistant` → the three inventory services and `RBACService`, `inventory` → worker `defer_low_stock_alert` (injected as a notifier). `assistant` depends on `inventory` and `rbac`, never the other way around. Known repository reach-ins: `auth` → `UserRepository`, `worker` → `StockRepository`/`UserRepository`.
 
 `app/infra/` holds config, Secrets Manager source, database session, security (passwords, JWT), Redis, rate limiting, mailer (SES) and the LLM client (`infra/llm/client.py` is the only place that imports the Anthropic SDK). `app/common/` holds `AppError`, the exception handlers and the permission/role constants. `app/observability/` holds logging, request ids, Sentry and health checks. `app/bootstraps/` seeds permissions and roles.
 
 Things every request passes through:
-- **Transaction**: `get_session` (`app/infra/database/session.py`) commits on success and rolls back on exception. Note that, unlike the docs suggest, many repositories and some services also call `commit()` themselves (`orders.service`, `inventory` repos, `users.repository`, `auth` repos); follow the pattern of the file you are in.
+- **Transaction**: `get_session` (`app/infra/database/session.py`) commits on success and rolls back on exception. Note that, unlike the docs suggest, many repositories and some services also call `commit()` themselves (`orders.service`, `InventoryService`, the product, category and location repos, `users.repository`, `auth` repos); follow the pattern of the file you are in. `InventoryService` commits each stock operation once, so a quantity is never saved without its movement; its reservation methods never commit, `orders` does.
 - **Authn**: `get_current_user` in `app/auth/dependencies.py` decodes the access token.
 - **Authz**: `require_permission("<resource>:<action>")` from `app/rbac/dependencies.py` runs before the handler and returns 403.
 - **Location**: stock and assistant routes need the `X-Location-Id` header (`get_current_location` in `app/inventory/dependencies.py`).
@@ -76,8 +76,8 @@ Background work runs in a separate Procrastinate process (`app/worker/`): transa
 ### Rules the code never bends
 
 - Order status only moves `CREATED → CONFIRMED → COMPLETED`, or `CONFIRMED → CANCELLED`; items can only be added/removed while `CREATED`.
-- Confirm reserves stock per item (`reserved_quantity` goes up), cancel releases it, complete fulfills it. Stock and reservation rows are read `FOR UPDATE`, so the last unit is never sold twice.
-- Available stock is `quantity - reserved_quantity`. `low_stock_alerted_at` is set when it drops to `reorder_point` and cleared when it recovers, so an alert fires once per drop; `flush_low_stock_alerts()` is only called after the commit.
+- Confirm reserves stock per item (`reserved_quantity` goes up), cancel releases it, complete fulfills it. Stock and reservation rows are read `FOR UPDATE`, so the last unit is never sold twice; those reads use `populate_existing`, or a row already in the session would keep its stale values.
+- Available stock is `quantity - reserved_quantity`. Stock out and adjust never take reserved units. `low_stock_alerted_at` is set when it drops to `reorder_point` and cleared when it recovers, so an alert fires once per drop; `flush_low_stock_alerts()` is only called after the commit.
 - The assistant is read-only. The LLM never computes numbers: restock math lives in `app/inventory/replenishment.py`, tools only call services, and every tool rechecks its permission inside `run_tool`.
 - The assistant needs `assistant:use`, runs under `ASSISTANT_DEADLINE_SECONDS`, and charges cost to a per-user daily quota in Redis. If `LLM_MODEL` changes, update the cost weights in `app/assistant/usage.py`.
 - Permissions and roles are defined in code (`app/common/constants/`) and seeded; changing them means a re-seed.

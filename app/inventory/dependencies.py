@@ -10,7 +10,12 @@ from app.inventory.repositories.location_repo import LocationRepository
 from app.inventory.repositories.product_repo import ProductRepository
 from app.inventory.repositories.reservation_repo import ReservationRepository
 from app.inventory.repositories.stock_repo import StockRepository
-from app.inventory.service import InventoryService, LowStockNotifier
+from app.inventory.services import (
+    CatalogService,
+    InventoryService,
+    LocationService,
+    LowStockNotifier,
+)
 from app.worker.tasks.stock_alert import defer_low_stock_alert
 
 
@@ -18,14 +23,32 @@ def get_low_stock_notifier() -> LowStockNotifier:
     return defer_low_stock_alert
 
 
+def provide_catalog_service(
+    db: AsyncSession = Depends(get_session),
+) -> CatalogService:
+    return CatalogService(
+        product_repo=ProductRepository(db),
+        category_repo=CategoryRepository(db),
+    )
+
+
+def provide_location_service(
+    db: AsyncSession = Depends(get_session),
+) -> LocationService:
+    return LocationService(
+        location_repo=LocationRepository(db),
+        stock_repo=StockRepository(db),
+    )
+
+
 def provide_inventory_service(
     db: AsyncSession = Depends(get_session),
     low_stock_notifier: LowStockNotifier = Depends(get_low_stock_notifier),
 ) -> InventoryService:
     return InventoryService(
+        db=db,
         stock_repo=StockRepository(db),
         product_repo=ProductRepository(db),
-        category_repo=CategoryRepository(db),
         location_repo=LocationRepository(db),
         reservation_repo=ReservationRepository(db),
         low_stock_notifier=low_stock_notifier,

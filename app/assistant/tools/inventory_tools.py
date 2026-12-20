@@ -1,4 +1,4 @@
-"""Thin adapters over InventoryService. No logic here: if a tool starts
+"""Thin adapters over the inventory services. No logic here: if a tool starts
 computing, that code belongs in the service."""
 import uuid
 
@@ -171,7 +171,7 @@ class NoArgs(BaseModel):
 
 
 async def list_locations(args: NoArgs, ctx: ToolContext) -> LocationListResponse:
-    locations = await ctx.inventory_service.get_location_list()
+    locations = await ctx.location_service.get_location_list()
     return LocationListResponse(items=locations, total=len(locations))
 
 
@@ -191,7 +191,7 @@ class ProductArgs(BaseModel):
 
 
 async def get_product(args: ProductArgs, ctx: ToolContext) -> ProductResponse:
-    product = await ctx.inventory_service.get_product(args.product_id)
+    product = await ctx.catalog_service.get_product(args.product_id)
     return ProductResponse.model_validate(product)
 
 
@@ -226,7 +226,7 @@ class ProductSearchResult(BaseModel):
 
 
 async def search_products(args: SearchProductsArgs, ctx: ToolContext) -> ProductSearchResult:
-    products = await ctx.inventory_service.search_products(args.query)
+    products = await ctx.catalog_service.search_products(args.query)
     items = [
         ProductMatch(product_id=p.id, name=p.name, sku=p.sku, is_active=p.is_active)
         for p in products[: args.limit]

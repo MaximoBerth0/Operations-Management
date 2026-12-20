@@ -15,6 +15,9 @@ class StockRepository:
         self.db = db
 
     # inventory
+    #
+    # The FOR UPDATE reads use populate_existing: without it a row the session
+    # already loaded keeps its old values, even after waiting for the lock.
 
     async def get_stock(self, stock_id: uuid.UUID) -> InventoryStock | None:
         stmt = select(InventoryStock).where(InventoryStock.id == stock_id)
@@ -50,6 +53,7 @@ class StockRepository:
                 InventoryStock.location_id == location_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
@@ -61,6 +65,7 @@ class StockRepository:
             select(InventoryStock)
             .where(InventoryStock.id == stock_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
@@ -81,6 +86,7 @@ class StockRepository:
             select(StockReservation)
             .where(StockReservation.id == reservation_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
@@ -102,20 +108,8 @@ class StockRepository:
             reorder_point=reorder_point,
         )
         self.db.add(stock)
-        await self.db.commit()
-        await self.db.refresh(stock)
+        await self.db.flush()
         return stock
-
-    async def update_quantity_stock(self, stock: InventoryStock) -> InventoryStock:
-        await self.db.commit()
-        await self.db.refresh(stock)
-        return stock
-
-    async def create_movement(self, movement: StockMovement) -> StockMovement:
-        self.db.add(movement)
-        await self.db.commit()
-        await self.db.refresh(movement)
-        return movement
 
     def add_movement(self, movement: StockMovement) -> None:
         """Stage a movement without committing, so it joins the caller's transaction."""

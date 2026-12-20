@@ -3,12 +3,11 @@ import uuid
 import pytest
 from app.assistant.tools.base import ToolContext
 from app.assistant.tools.registry import ALL_TOOLS, run_tool, tools_for
-from app.inventory.repositories.category_repo import CategoryRepository
-from app.inventory.repositories.location_repo import LocationRepository
-from app.inventory.repositories.product_repo import ProductRepository
-from app.inventory.repositories.reservation_repo import ReservationRepository
-from app.inventory.repositories.stock_repo import StockRepository
-from app.inventory.service import InventoryService
+from app.inventory.dependencies import (
+    provide_catalog_service,
+    provide_inventory_service,
+    provide_location_service,
+)
 from app.rbac.repositories.permission_repo import PermissionRepository
 from app.rbac.repositories.role_repo import RoleRepository
 from app.rbac.service import RBACService
@@ -19,14 +18,13 @@ ALL_PERMISSIONS = {tool.permission for tool in ALL_TOOLS.values()}
 @pytest.fixture
 def make_ctx(db_session):
     def _make(user_id: uuid.UUID, location_id: uuid.UUID) -> ToolContext:
-        service = InventoryService(
-            stock_repo=StockRepository(db_session),
-            product_repo=ProductRepository(db_session),
-            category_repo=CategoryRepository(db_session),
-            location_repo=LocationRepository(db_session),
-            reservation_repo=ReservationRepository(db_session),
+        return ToolContext(
+            inventory_service=provide_inventory_service(db_session, None),
+            catalog_service=provide_catalog_service(db_session),
+            location_service=provide_location_service(db_session),
+            user_id=user_id,
+            location_id=location_id,
         )
-        return ToolContext(inventory_service=service, user_id=user_id, location_id=location_id)
 
     return _make
 

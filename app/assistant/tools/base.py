@@ -7,12 +7,14 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.inventory.service import InventoryService
+from app.inventory.services import CatalogService, InventoryService, LocationService
 
 
 @dataclass(frozen=True)
 class ToolContext:
     inventory_service: InventoryService
+    catalog_service: CatalogService
+    location_service: LocationService
     user_id: uuid.UUID
     location_id: uuid.UUID  # current branch, used when the model does not pick one
 

@@ -36,7 +36,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, status
 
 from app.auth.dependencies import get_current_user
-from app.inventory.dependencies import get_current_location, provide_inventory_service
+from app.inventory.dependencies import (
+    get_current_location,
+    provide_catalog_service,
+    provide_inventory_service,
+    provide_location_service,
+)
 from app.inventory.models.location import Location
 from app.inventory.schemas import (
     AddProductToCategory,
@@ -58,7 +63,7 @@ from app.inventory.schemas import (
     StockResponse,
     StockTransaction,
 )
-from app.inventory.service import InventoryService
+from app.inventory.services import CatalogService, InventoryService, LocationService
 from app.rbac.dependencies import require_permission
 from app.users.model import User
 
@@ -78,7 +83,7 @@ router = APIRouter(
     dependencies=[Depends(require_permission("product:view"))],
 )
 async def list_products(
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     return await service.list_products()
 
@@ -90,7 +95,7 @@ async def list_products(
 )
 async def get_product(
     id: uuid.UUID,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     return await service.get_product(id)
 
@@ -103,7 +108,7 @@ async def get_product(
 )
 async def create_product(
     payload: ProductCreate,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("create_product endpoint called", extra={
         "product_name": payload.name,
@@ -128,7 +133,7 @@ async def create_product(
 async def update_product(
     id: uuid.UUID,
     payload: ProductUpdate,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("update_product endpoint called", extra={"product_id": id})
     result = await service.update_product(
@@ -148,7 +153,7 @@ async def update_product(
 )
 async def delete_product(
     id: uuid.UUID,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("delete_product endpoint called", extra={"product_id": id})
     await service.deactivate_product(id)
@@ -162,7 +167,7 @@ async def delete_product(
 )
 async def activate_product(
     id: uuid.UUID,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("activate_product endpoint called", extra={"product_id": id})
     result = await service.activate_product(id)
@@ -181,7 +186,7 @@ async def activate_product(
 )
 async def create_category(
     payload: CategoryCreate,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("create_category endpoint called", extra={"category_name": payload.name})
     result = await service.create_category(
@@ -197,7 +202,7 @@ async def create_category(
     dependencies=[Depends(require_permission("category:delete"))],
 )
 async def delete_category(
-    id: uuid.UUID, service: InventoryService = Depends(provide_inventory_service)
+    id: uuid.UUID, service: CatalogService = Depends(provide_catalog_service)
 ):
     logger.info("delete_category endpoint called", extra={"category_id": id})
     await service.delete_category(id)
@@ -212,7 +217,7 @@ async def delete_category(
 async def add_product_to_category(
     category_id: uuid.UUID,
     payload: AddProductToCategory,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("add_product_to_category endpoint called", extra={"category_id": category_id, "product_id": payload.product_id})
     category = await service.add_product_to_category(payload.product_id, category_id)
@@ -228,7 +233,7 @@ async def add_product_to_category(
 async def remove_product_from_category(
     category_id: uuid.UUID,
     payload: RemoveProducFromCategory,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: CatalogService = Depends(provide_catalog_service),
 ):
     logger.info("remove_product_from_category endpoint called", extra={"category_id": category_id, "product_id": payload.product_id})
     await service.remove_product_from_category(payload.product_id, category_id)
@@ -394,7 +399,7 @@ async def get_stock_levels(
     dependencies=[Depends(require_permission("location:list"))],
 )
 async def get_location_list(
-    service: InventoryService = Depends(provide_inventory_service),
+    service: LocationService = Depends(provide_location_service),
 ):
     logger.info("get_location_list endpoint called")
     locations = await service.get_location_list()
@@ -411,7 +416,7 @@ async def get_location_list(
 )
 async def create_location(
     payload: LocationCreate,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: LocationService = Depends(provide_location_service),
 ):
     logger.info("create_location endpoint called", extra={"location_name": payload.name})
     result = await service.create_location(
@@ -428,7 +433,7 @@ async def create_location(
 )
 async def get_location(
     id: uuid.UUID,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: LocationService = Depends(provide_location_service),
 ):
     logger.info("get_location endpoint called", extra={"location_id": id})
     return await service.get_location(id)
@@ -442,7 +447,7 @@ async def get_location(
 async def update_location(
     id: uuid.UUID,
     payload: LocationUpdate,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: LocationService = Depends(provide_location_service),
 ):
     logger.info("update_location endpoint called", extra={"location_id": id})
     result = await service.update_location(
@@ -462,7 +467,7 @@ async def update_location(
 )
 async def delete_location(
     id: uuid.UUID,
-    service: InventoryService = Depends(provide_inventory_service),
+    service: LocationService = Depends(provide_location_service),
 ):
     logger.info("delete_location endpoint called", extra={"location_id": id})
     await service.delete_location(id)

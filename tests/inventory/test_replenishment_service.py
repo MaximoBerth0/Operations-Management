@@ -4,20 +4,19 @@ import pytest
 from app.inventory.exceptions import InvalidReplenishmentPolicy
 from app.inventory.models.enums import StockMovementType
 from app.inventory.models.stock import StockMovement
-from app.inventory.repositories.category_repo import CategoryRepository
 from app.inventory.repositories.location_repo import LocationRepository
 from app.inventory.repositories.product_repo import ProductRepository
 from app.inventory.repositories.reservation_repo import ReservationRepository
 from app.inventory.repositories.stock_repo import StockRepository
-from app.inventory.service import InventoryService
+from app.inventory.services import InventoryService
 
 
 @pytest.fixture
 def service(db_session) -> InventoryService:
     return InventoryService(
+        db=db_session,
         stock_repo=StockRepository(db_session),
         product_repo=ProductRepository(db_session),
-        category_repo=CategoryRepository(db_session),
         location_repo=LocationRepository(db_session),
         reservation_repo=ReservationRepository(db_session),
     )

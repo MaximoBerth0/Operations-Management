@@ -26,7 +26,7 @@ from app.assistant.tools.base import ToolContext
 from app.assistant.tools.registry import run_tool, tools_for
 from app.assistant.usage import UsageMeter, charge, used_today
 from app.infra.llm.client import LLMClient, LLMError
-from app.inventory.service import InventoryService
+from app.inventory.services import CatalogService, InventoryService, LocationService
 from app.rbac.service import RBACService
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,8 @@ class AssistantService:
         db: AsyncSession,
         rbac_service: RBACService,
         inventory_service: InventoryService,
+        catalog_service: CatalogService,
+        location_service: LocationService,
         max_iterations: int,
         deadline_seconds: float,
         max_cost_per_request: int,
@@ -48,6 +50,8 @@ class AssistantService:
         self.db = db
         self.rbac_service = rbac_service
         self.inventory_service = inventory_service
+        self.catalog_service = catalog_service
+        self.location_service = location_service
         self.max_iterations = max_iterations
         self.deadline_seconds = deadline_seconds
         self.max_cost_per_request = max_cost_per_request
@@ -96,6 +100,8 @@ class AssistantService:
         definitions = [tool.definition() for tool in tools_for(permissions)]
         ctx = ToolContext(
             inventory_service=self.inventory_service,
+            catalog_service=self.catalog_service,
+            location_service=self.location_service,
             user_id=user_id,
             location_id=location_id,
         )
